@@ -9,6 +9,8 @@ Evaluates operational resilience (OpRes) compliance for Kubernetes workloads acr
 
 Verifies that application pods are distributed across the required Availability Zones and/or regions globally across all configured clusters.
 
+Only pods that are active count. One that has ended (`Failed` or `Succeeded`) serves nothing, though Kubernetes can list it for a while. A `Pending` pod is in a zone as soon as it has a node. A job, a cron job or a single pod is skipped when all its pods have ended.
+
 AZ discovery uses node labels:
 - `topology.kubernetes.io/zone` (current standard)
 - `failure-domain.beta.kubernetes.io/zone` (legacy fallback)

@@ -76,6 +76,10 @@ _unread_clusters := sort([cluster_name |
 
 skip_reason := sprintf("The resources of these clusters could not be read, cannot evaluate AZ/region coverage: %s", [concat(", ", _unread_clusters)]) if {
 	count(_unread_clusters) > 0
+} else := sprintf("%q has finished: all its pods have ended, so there is nothing to spread", [_evaluated_app_id]) if {
+	_runs_to_an_end
+	count(_ended_app_pods) > 0
+	count([pod | some pods in _cluster_app_pods; some pod in pods]) == 0
 }
 
 # --- Helpers ---
@@ -271,20 +275,40 @@ _cluster_region[cluster_name] := region if {
 	some region in _cluster_observed_regions[cluster_name]
 }
 
-# Per-cluster current app tracking for pod-level checks
-_cluster_app_pods[cluster_name] contains pod if {
-	some cluster_name, cluster in _clusters
-	some pod in object.get(object.get(cluster, "resources", {}), "pods", [])
+# A pod that has ended serves nothing, though Kubernetes can list it for a while. One without a phase counts as active.
+_has_ended(pod) if {
+	object.get(object.get(pod, "status", {}), "phase", "") in {"Failed", "Succeeded"}
+}
+
+# Of these kinds the pods end when their work is done. Those of all others, such as a deployment, are meant to go on.
+_runs_to_an_end if {
+	object.get(object.get(input, "main", {}), "kind", "") in {"CronJob", "Job", "Pod"}
+}
+
+_is_app_pod(pod) if {
 	_resource_namespace(pod) == _current_namespace
 	_selector_matches_pod(object.get(input, "main", {}), pod)
 }
 
-_cluster_app_pods[cluster_name] contains pod if {
-	some cluster_name, cluster in _clusters
-	some pod in object.get(object.get(cluster, "resources", {}), "pods", [])
+_is_app_pod(pod) if {
 	_resource_namespace(pod) == _current_namespace
 	not _selector_has_requirements(object.get(input, "main", {}))
 	_resource_label_value(pod, _app_label) == _current_app_name
+}
+
+# Per-cluster current app tracking for pod-level checks, with the active pods only
+_cluster_app_pods[cluster_name] contains pod if {
+	some cluster_name, cluster in _clusters
+	some pod in object.get(object.get(cluster, "resources", {}), "pods", [])
+	_is_app_pod(pod)
+	not _has_ended(pod)
+}
+
+_ended_app_pods contains {"cluster": cluster_name, "pod": _resource_name(pod)} if {
+	some cluster_name, cluster in _clusters
+	some pod in object.get(object.get(cluster, "resources", {}), "pods", [])
+	_is_app_pod(pod)
+	_has_ended(pod)
 }
 
 # Current app placements across the fleet
