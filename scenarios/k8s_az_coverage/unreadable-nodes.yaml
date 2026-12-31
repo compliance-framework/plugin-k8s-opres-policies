@@ -1,0 +1,18 @@
+apiVersion: harness.ccf.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: k8s_az_coverage-unreadable-nodes
+  description: The plugin may not list the nodes, so nobody knows the zones
+extends: baseline
+state: {}
+faults:
+  - { kind: status, op: listCoreV1Node, status: 403 }
+check:
+  id: k8s_az_coverage
+  outcome: not-sent
+  agent: fails
+  subject:
+    cluster_name: example
+    namespace: shop
+    app_name: web
+    name: web

@@ -1,0 +1,15 @@
+apiVersion: harness.ccf.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: k8s_az_coverage-pass
+  description: The application has a pod in each of the two zones
+extends: baseline
+state: {}
+check:
+  id: k8s_az_coverage
+  outcome: pass
+  subject:
+    cluster_name: example
+    namespace: shop
+    app_name: web
+    name: web

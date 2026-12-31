@@ -1,0 +1,18 @@
+apiVersion: harness.ccf.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: k8s_az_coverage-fail
+  description: Both pods of the application are on nodes of one zone
+extends: baseline
+state:
+  pod:
+    - key: shop/web-2
+      merge: { spec: { nodeName: node-a } }
+check:
+  id: k8s_az_coverage
+  outcome: fail
+  subject:
+    cluster_name: example
+    namespace: shop
+    app_name: web
+    name: web

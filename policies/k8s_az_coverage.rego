@@ -8,6 +8,15 @@ risk_templates := [{
 	"statement": "Application {{ .namespace }}/{{ .app_name }} is not distributed across the required availability zones or regions and may be unable to tolerate node, zone, or regional failures. Concentrating replicas in too few failure domains increases the likelihood of service disruption, degraded availability, and delayed recovery during infrastructure incidents or maintenance events.",
 	"likelihood_hint": "moderate",
 	"impact_hint": "high",
+	"violation_ids": [
+		"required_az_missing",
+		"required_region_missing",
+		"too_few_azs",
+		"too_few_regions",
+		"node_without_az",
+		"no_criteria",
+		"no_cluster_data",
+	],
 	"dedupe_label_keys": ["namespace", "app_name"],
 	"label_schema": [
 		{
@@ -55,6 +64,19 @@ _clusters := object.get(object.get(input, "fleet", {}), "clusters", {})
 _subject := object.get(input, "subject", {})
 
 _current_namespace := object.get(_subject, "namespace", _resource_namespace(object.get(input, "main", {})))
+
+# --- Clusters that could not be read ---
+
+# The plugin gives null for the resources of such a cluster, and ends its run with an error that names it. Pods of the
+# application may run there, so nobody can say how it is spread.
+_unread_clusters := sort([cluster_name |
+	some cluster_name, cluster in _clusters
+	object.get(cluster, "resources", {}) == null
+])
+
+skip_reason := sprintf("The resources of these clusters could not be read, cannot evaluate AZ/region coverage: %s", [concat(", ", _unread_clusters)]) if {
+	count(_unread_clusters) > 0
+}
 
 # --- Helpers ---
 
@@ -388,7 +410,7 @@ _has_criteria if {
 # --- Violations ---
 
 # Violation: current app missing from an explicitly required AZ
-violation[{"remarks": msg}] if {
+violation[{"id": "required_az_missing", "remarks": msg}] if {
 	count(_clusters) > 0
 	count(_expected_azs) > 0
 	some az in _missing_expected_azs
@@ -396,7 +418,7 @@ violation[{"remarks": msg}] if {
 }
 
 # Violation: current app missing from an explicitly required region
-violation[{"remarks": msg}] if {
+violation[{"id": "required_region_missing", "remarks": msg}] if {
 	count(_clusters) > 0
 	count(_expected_regions) > 0
 	some region in _missing_expected_regions
@@ -404,7 +426,7 @@ violation[{"remarks": msg}] if {
 }
 
 # Violation: current app does not meet minimum AZ count
-violation[{"remarks": msg}] if {
+violation[{"id": "too_few_azs", "remarks": msg}] if {
 	count(_clusters) > 0
 	_min_azs > 0
 	count(_current_app_azs) < _min_azs
@@ -412,7 +434,7 @@ violation[{"remarks": msg}] if {
 }
 
 # Violation: current app does not meet minimum region count
-violation[{"remarks": msg}] if {
+violation[{"id": "too_few_regions", "remarks": msg}] if {
 	count(_clusters) > 0
 	_min_regions > 0
 	count(_current_app_regions) < _min_regions
@@ -420,7 +442,7 @@ violation[{"remarks": msg}] if {
 }
 
 # Violation: pod on a node with no AZ label
-violation[{"remarks": msg}] if {
+violation[{"id": "node_without_az", "remarks": msg}] if {
 	some cluster_name, pods in _cluster_app_pods
 	some pod in pods
 	node_name := object.get(object.get(pod, "spec", {}), "nodeName", "")
@@ -433,13 +455,13 @@ violation[{"remarks": msg}] if {
 }
 
 # Violation: no compliance criteria configured
-violation[{"remarks": "No compliance criteria configured in policy_input (expected_azs, expected_regions, min_azs, or min_regions)"}] if {
+violation[{"id": "no_criteria", "remarks": "No compliance criteria configured in policy_input (expected_azs, expected_regions, min_azs, or min_regions)"}] if {
 	count(_clusters) > 0
 	not _has_criteria
 }
 
 # Violation: empty cluster data
-violation[{"remarks": "No cluster data available"}] if {
+violation[{"id": "no_cluster_data", "remarks": "No cluster data available"}] if {
 	count(_clusters) == 0
 }
 

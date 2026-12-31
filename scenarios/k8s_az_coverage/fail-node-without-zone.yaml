@@ -1,0 +1,26 @@
+apiVersion: harness.ccf.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: k8s_az_coverage-fail-node-without-zone
+  description: A third pod of the application is on a node that has no zone
+extends: baseline
+state:
+  node:
+    - object:
+        name: edge
+        metadata: { name: edge, labels: { kubernetes.io/hostname: edge, topology.kubernetes.io/region: eu-west-1 } }
+  pod:
+    - parent: shop
+      object:
+        name: web-3
+        metadata: { name: web-3, namespace: shop, labels: { app.kubernetes.io/name: web } }
+        spec: { nodeName: edge, containers: [{ name: app, image: "registry.example.com/web:1.0.0" }] }
+        status: { phase: Running }
+check:
+  id: k8s_az_coverage
+  outcome: fail
+  subject:
+    cluster_name: example
+    namespace: shop
+    app_name: web
+    name: web

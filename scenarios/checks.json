@@ -1,0 +1,39 @@
+{
+  "apiVersion": "harness.ccf.dev/v1alpha1",
+  "kind": "PolicyChecks",
+  "plugin": "plugin-k8s",
+  "repo": "plugin-k8s-opres-policies",
+  "subjects": [
+    {
+      "type": "deployment",
+      "identityLabels": [
+        "cluster_name",
+        "namespace",
+        "app_name",
+        "name"
+      ],
+      "labels": [
+        "provider",
+        "resource_type",
+        "source",
+        "tool"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "k8s_az_coverage",
+      "package": "compliance_framework.k8s_az_coverage",
+      "subject": "deployment",
+      "violations": [
+        "no_cluster_data",
+        "no_criteria",
+        "node_without_az",
+        "required_az_missing",
+        "required_region_missing",
+        "too_few_azs",
+        "too_few_regions"
+      ]
+    }
+  ]
+}

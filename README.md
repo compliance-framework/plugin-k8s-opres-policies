@@ -31,6 +31,8 @@ All fields are passed via the `policy_input` config key in the CCF agent configu
 | `min_regions` | `number` | `0` | Minimum number of distinct regions each app must span globally (0 = disabled) |
 | `app_label` | `string` | `"app.kubernetes.io/name"` | Pod label key used to identify the application name |
 
+The plugin has to collect `nodes`, `pods` and `deployments`, with `deployments` alone as `main_resources`: the policy is evaluated for each main resource, and one that is a node always fails.
+
 At least one criterion must be set (`expected_azs`, `expected_regions`, `min_azs`, or `min_regions`), otherwise a violation is raised.
 
 ### Criteria behaviour
@@ -118,7 +120,8 @@ plugins:
           {"name":"prod-west","region":"us-west-2","cluster_name":"prod-west-eks"},
           {"name":"prod-eu",  "region":"eu-west-1","cluster_name":"prod-eu-eks"}
         ]
-      resources: '["nodes","pods"]'
+      resources: '["nodes","pods","deployments"]'
+      main_resources: '["deployments"]'
       policy_input: '{"min_azs":3,"min_regions":2,"expected_regions":["us-east-1","eu-west-1"]}'
     labels:
       environment: production
@@ -136,7 +139,8 @@ plugins:
       - /policies/k8s_policies.tar.gz
     config:
       clusters: '[{"name":"kind","region":"local","provider":"kubeconfig","kubeconfig":"/kubeconfig","context":"kind-local"}]'
-      resources: '["nodes","pods"]'
+      resources: '["nodes","pods","deployments"]'
+      main_resources: '["deployments"]'
       policy_input: '{"min_azs":1,"min_regions":1}'
     labels:
       environment: local
@@ -144,17 +148,54 @@ plugins:
 
 ---
 
+## When a cluster cannot be read
+
+The policy skips when the plugin could not read one of the clusters, since pods of an application may run there. The run of the plugin then ends with an error that names the cluster, and the agent reports it. This needs the plugin's release after v0.2.5: an older one leaves such a cluster out without a word.
+
+---
+
 ## Violations Reference
 
-| Violation | Trigger |
-|---|---|
-| `App "X" has no pods in required AZ <az>` | App missing from an `expected_azs` entry |
-| `App "X" has no pods in required region <region>` | App missing from an `expected_regions` entry |
-| `App "X" spans only N AZ(s) (covered: [...]), minimum required is M` | App below `min_azs` threshold |
-| `App "X" spans only N region(s) (covered: [...]), minimum required is M` | App below `min_regions` threshold |
-| `Cluster "C": pod "P" (app=X) on node "N" has no AZ label` | Pod's node has neither AZ label |
-| `No compliance criteria configured in policy_input (...)` | None of the four criteria are set |
-| `No cluster data available` | `input.clusters` is empty or missing |
+| Id | Violation | Trigger |
+|---|---|---|
+| `required_az_missing` | `App "X" has no pods in required AZ <az>` | App missing from an `expected_azs` entry |
+| `required_region_missing` | `App "X" has no pods in required region <region>` | App missing from an `expected_regions` entry |
+| `too_few_azs` | `App "X" spans only N AZ(s) (covered: [...]), minimum required is M` | App below `min_azs` threshold |
+| `too_few_regions` | `App "X" spans only N region(s) (covered: [...]), minimum required is M` | App below `min_regions` threshold |
+| `node_without_az` | `Cluster "C": pod "P" (app=X) on node "N" has no AZ label` | Pod's node has neither AZ label |
+| `no_criteria` | `No compliance criteria configured in policy_input (...)` | None of the four criteria are set |
+| `no_cluster_data` | `No cluster data available` | `input.clusters` is empty or missing |
+
+---
+
+## Add a policy
+
+You need Go, git and [`opa`](https://www.openpolicyagent.org/docs/latest/#running-opa). Everything else is fetched for you.
+
+1. Write `policies/my_policy.rego`, and tests for it in `policies/my_policy_test.rego`. `opa test policies` runs them. Give every
+   violation an id: `violation[{"id": "too_few_replicas"}] if { ... }`.
+2. `make scenarios POLICY=my_policy` writes three files into `scenarios/my_policy/`: `pass.yaml` and `fail.yaml`, on which the
+   policy has to pass and to fail, and `unreadable.yaml`, in which the plugin cannot read the data.
+3. Write what each `FILL_IN` in them asks for. The scenarios of the other policies are good examples.
+4. `make check POLICY=my_policy` runs the policy on them, and says what to do when something is not as expected. `make check`
+   runs all policies.
+5. Open the pull request. CI runs the same check, and fails when a scenario is missing.
+
+`opa test` uses inputs that somebody wrote by hand. `make check` takes them from
+[plugin-k8s](https://github.com/compliance-framework/plugin-k8s): it runs the plugin with the real agent
+against an emulator of the Kubernetes API, in the state that the scenario describes. So it finds a field with a wrong name.
+
+You need a change in the plugin's repo only when your policy reads a type of resource that the emulator does not have yet, or a
+field of `policy_input` that `e2e/plugin.yaml` there does not set. To try both
+together, use `make check PLUGIN=../plugin-k8s`.
+
+[The guide of the harness](https://github.com/compliance-framework/ccf-plugin-harness/blob/main/docs/policy-test.md) has more, such
+as what to write when the data cannot be read.
+
+### The version of the plugin
+
+`scenarios/plugin.yaml` names the version of the plugin that the policies are checked with, a release or a full commit. To take a
+new one, change it in a pull request of its own. CI then shows what that changes for the policies.
 
 ---
 
