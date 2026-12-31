@@ -606,3 +606,88 @@ test_description_with_clusters if {
 	d := k8s_az_coverage.description with input as fixture
 	contains(d, "1 cluster(s)")
 }
+
+test_skips_when_a_cluster_could_not_be_read if {
+	nodes := [_node("n1", "us-east-1a"), _node("n2", "us-east-1b")]
+	pods := [_pod("web-1", "app", "web", "n1"), _pod("web-2", "app", "web", "n2")]
+	main := _deployment("web", "app", "web")
+	read := _cluster("prod", "us-east-1", nodes, pods, [main])
+	unread := {"cluster": {"name": "other", "region": "us-west-2", "provider": "eks"}, "resources": null}
+	subject := _subject("prod", "app", "web", "web")
+
+	reason := k8s_az_coverage.skip_reason with input as _input(main, subject, {"prod": read, "other": unread}, {"min_azs": 2})
+	contains(reason, "other")
+	not contains(reason, "prod")
+
+	not k8s_az_coverage.skip_reason with input as _input(main, subject, {"prod": read}, {"min_azs": 2})
+	not k8s_az_coverage.skip_reason with input as _input(main, subject, {}, {"min_azs": 2})
+}
+
+_ids(fixture) := {v.id | some v, _ in k8s_az_coverage.violation with input as fixture}
+
+test_each_violation_has_its_id if {
+	main := _deployment("web", "app", "web")
+	subject := _subject("prod", "app", "web", "web")
+	one_zone := {"prod": _cluster("prod", "us-east-1", [_node("n1", "us-east-1a")], [_pod("web-1", "app", "web", "n1")], [main])}
+	no_zone := {"prod": _cluster("prod", "us-east-1", [_node_no_az("n1")], [_pod("web-1", "app", "web", "n1")], [main])}
+
+	_ids(_input(main, subject, one_zone, {"expected_azs": ["us-east-1b"]})) == {"required_az_missing"}
+	_ids(_input(main, subject, one_zone, {"expected_regions": ["us-west-2"]})) == {"required_region_missing"}
+	_ids(_input(main, subject, one_zone, {"min_azs": 2})) == {"too_few_azs"}
+	_ids(_input(main, subject, one_zone, {"min_regions": 2})) == {"too_few_regions"}
+	_ids(_input(main, subject, no_zone, {"min_regions": 1})) == {"node_without_az"}
+	_ids(_input(main, subject, one_zone, {})) == {"no_criteria"}
+	_ids(_input(main, subject, {}, {"min_azs": 1})) == {"no_cluster_data"}
+
+	# On the limit nothing is wrong, and every id has the risk template.
+	_ids(_input(main, subject, one_zone, {"min_azs": 1, "min_regions": 1})) == set()
+	{id | some id in k8s_az_coverage.risk_templates[0].violation_ids} == {
+		"required_az_missing", "required_region_missing", "too_few_azs", "too_few_regions",
+		"node_without_az", "no_criteria", "no_cluster_data",
+	}
+}
+
+_pod_in_phase(name, node_name, phase) := object.union(_pod(name, "app", "web", node_name), {"status": {"phase": phase}})
+
+_two_zones(main, pods) := _input(
+	main, _subject("prod", "app", "web", "web"),
+	{"prod": _cluster("prod", "us-east-1", [_node("n1", "us-east-1a"), _node("n2", "us-east-1b")], pods, [])},
+	{"min_azs": 2},
+)
+
+test_only_active_pods_count if {
+	main := object.union(_deployment("web", "app", "web"), {"kind": "Deployment"})
+	every phase in ["Failed", "Succeeded"] {
+		_ids(_two_zones(main, [_pod_in_phase("web-1", "n1", "Running"), _pod_in_phase("web-2", "n2", phase)])) == {"too_few_azs"}
+	}
+	every phase in ["Running", "Pending", "Unknown"] {
+		_ids(_two_zones(main, [_pod_in_phase("web-1", "n1", "Running"), _pod_in_phase("web-2", "n2", phase)])) == set()
+	}
+}
+
+test_a_pending_pod_without_a_node_has_no_zone if {
+	main := object.union(_deployment("web", "app", "web"), {"kind": "Deployment"})
+	_ids(_two_zones(main, [_pod_in_phase("web-1", "n1", "Running"), _pod_in_phase("web-2", "", "Pending")])) == {"too_few_azs"}
+	_ids(_two_zones(main, [
+		_pod_in_phase("web-1", "n1", "Running"), _pod_in_phase("web-2", "n2", "Running"),
+		_pod_in_phase("web-3", "", "Pending"),
+	])) == set()
+}
+
+test_finished_work_is_skipped if {
+	ended := [_pod_in_phase("web-1", "n1", "Succeeded"), _pod_in_phase("web-2", "n1", "Failed")]
+	every kind in ["CronJob", "Job", "Pod"] {
+		main := object.union(_deployment("web", "app", "web"), {"kind": kind})
+		reason := k8s_az_coverage.skip_reason with input as _two_zones(main, ended)
+		contains(reason, "app/web")
+		not k8s_az_coverage.skip_reason with input as _two_zones(main, array.concat(ended, [_pod_in_phase("web-3", "n1", "Running")]))
+		not k8s_az_coverage.skip_reason with input as _two_zones(main, [])
+	}
+}
+
+test_a_deployment_without_active_pods_fails if {
+	main := object.union(_deployment("web", "app", "web"), {"kind": "Deployment"})
+	fixture := _two_zones(main, [_pod_in_phase("web-1", "n1", "Failed"), _pod_in_phase("web-2", "n2", "Failed")])
+	not k8s_az_coverage.skip_reason with input as fixture
+	_ids(fixture) == {"too_few_azs"}
+}

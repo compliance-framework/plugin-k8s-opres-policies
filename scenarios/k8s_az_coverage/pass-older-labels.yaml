@@ -1,0 +1,32 @@
+apiVersion: harness.ccf.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: k8s_az_coverage-pass-older-labels
+  description: The nodes have their zone and region under the older labels only
+extends: baseline
+state:
+  node:
+    - key: node-a
+      merge:
+        metadata:
+          labels:
+            topology.kubernetes.io/zone: null
+            topology.kubernetes.io/region: null
+            failure-domain.beta.kubernetes.io/zone: eu-west-1a
+            failure-domain.beta.kubernetes.io/region: eu-west-1
+    - key: node-b
+      merge:
+        metadata:
+          labels:
+            topology.kubernetes.io/zone: null
+            topology.kubernetes.io/region: null
+            failure-domain.beta.kubernetes.io/zone: eu-west-1b
+            failure-domain.beta.kubernetes.io/region: eu-west-1
+check:
+  id: k8s_az_coverage
+  outcome: pass
+  subject:
+    cluster_name: example
+    namespace: shop
+    app_name: web
+    name: web

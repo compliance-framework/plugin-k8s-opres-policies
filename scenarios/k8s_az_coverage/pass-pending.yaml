@@ -1,0 +1,18 @@
+apiVersion: harness.ccf.dev/v1alpha1
+kind: Scenario
+metadata:
+  name: k8s_az_coverage-pass-pending
+  description: The pod in the second zone is starting up
+extends: baseline
+state:
+  pod:
+    - key: shop/web-2
+      merge: { status: { phase: Pending } }
+check:
+  id: k8s_az_coverage
+  outcome: pass
+  subject:
+    cluster_name: example
+    namespace: shop
+    app_name: web
+    name: web
